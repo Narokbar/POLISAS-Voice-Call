@@ -1,0 +1,185 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>POLISAS Road Assistance</title>
+<script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 20px;
+  font-family: Arial, sans-serif;
+  background: #101827; color: white;
+}
+.container {
+  max-width: 500px; margin: 30px auto;
+  background: #1e293b; padding: 25px;
+  border-radius: 16px;
+}
+h1 { margin-top: 0; }
+input, textarea {
+  width: 100%; padding: 13px;
+  margin: 8px 0 16px;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  background: #0f172a; color: white;
+}
+textarea { min-height: 110px; resize: vertical; }
+label { font-weight: bold; }
+button {
+  width: 100%; padding: 15px;
+  border: 0; border-radius: 8px;
+  color: white; font-weight: bold;
+  background: #16a34a; cursor: pointer;
+  margin-top: 10px;
+}
+button:disabled { opacity: .4; cursor: not-allowed; }
+.red { background: #dc2626; }
+.status {
+  padding: 14px; background: #334155;
+  border-radius: 8px; margin: 18px 0;
+}
+small { color: #94a3b8; }
+</style>
+</head>
+
+<body>
+<div class="container">
+  <h1>🚨 Road Assistance</h1>
+  <p>Contact the Road Operator to report a road hazard.</p>
+
+  <div class="status" id="status">
+    Connecting to calling server...
+  </div>
+
+  <label>Your Name</label>
+  <input id="callerName" placeholder="Enter your name">
+
+  <label>Incident Location</label>
+  <input id="callerLocation" placeholder="Example: Near the bus stop, IM 5/5">
+
+  <label>Describe the Hazard</label>
+  <textarea id="callerReport"
+    placeholder="Example: There has been an accident ahead. Vehicles are blocking the road."></textarea>
+
+  <button id="callButton" disabled>📞 CALL ROAD OPERATOR</button>
+  <button id="hangupButton" class="red" disabled>END CALL</button>
+
+  <p><small>Allow microphone access when your browser asks.</small></p>
+
+  <audio id="remoteAudio" autoplay></audio>
+</div>
+
+<script>
+const OPERATOR_ID = "polisas-road-operator-im55-2026";
+
+let peer;
+let currentCall = null;
+let localStream = null;
+
+const statusBox = document.getElementById("status");
+const callButton = document.getElementById("callButton");
+const hangupButton = document.getElementById("hangupButton");
+const remoteAudio = document.getElementById("remoteAudio");
+
+function setStatus(message) {
+  statusBox.textContent = message;
+}
+
+function stopMicrophone() {
+  if (localStream) {
+    localStream.getTracks().forEach(track => track.stop());
+    localStream = null;
+  }
+}
+
+function endCall(message) {
+  if (currentCall) {
+    const oldCall = currentCall;
+    currentCall = null;
+    oldCall.close();
+  }
+
+  stopMicrophone();
+  remoteAudio.srcObject = null;
+
+  callButton.disabled = false;
+  hangupButton.disabled = true;
+
+  if (message) setStatus(message);
+}
+
+peer = new Peer();
+
+peer.on("open", () => {
+  setStatus("🟢 Ready — You can contact the Road Operator");
+  callButton.disabled = false;
+});
+
+callButton.onclick = async () => {
+  if (currentCall) return;
+
+  const name = document.getElementById("callerName").value.trim();
+  const location = document.getElementById("callerLocation").value.trim();
+  const report = document.getElementById("callerReport").value.trim();
+
+  if (!name || !location || !report) {
+    setStatus("Please complete your name, location and hazard report.");
+    return;
+  }
+
+  try {
+    callButton.disabled = true;
+    setStatus("Requesting microphone permission...");
+
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: false
+    });
+
+    setStatus("📞 Calling the Road Operator...");
+
+    currentCall = peer.call(OPERATOR_ID, localStream, {
+      metadata: { name, location, report }
+    });
+
+    if (!currentCall) {
+      endCall("Unable to start the call.");
+      return;
+    }
+
+    hangupButton.disabled = false;
+
+    currentCall.on("stream", stream => {
+      remoteAudio.srcObject = stream;
+      remoteAudio.play().catch(() => {});
+      setStatus("🟢 Call connected — Speak to the Road Operator");
+    });
+
+    currentCall.on("close", () => {
+      endCall("Call ended.");
+    });
+
+    currentCall.on("error", error => {
+      endCall("Call error: " + error.message);
+    });
+
+  } catch (error) {
+    endCall("Microphone error: " + error.message);
+  }
+};
+
+hangupButton.onclick = () => {
+  endCall("You ended the call.");
+};
+
+peer.on("error", error => {
+  setStatus("Connection error: " + error.type);
+  callButton.disabled = true;
+});
+</script>
+</body>
+</html>

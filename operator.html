@@ -1,0 +1,282 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>POLISAS Road Operator</title>
+<script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 25px;
+  font-family: Arial, sans-serif;
+  background: #101827; color: white;
+}
+.container {
+  max-width: 650px; margin: 30px auto;
+  background: #1e293b; padding: 25px;
+  border-radius: 16px;
+}
+h1 { margin-top: 0; }
+.status {
+  padding: 14px; border-radius: 8px;
+  background: #334155; margin: 18px 0;
+}
+.info {
+  background: #0f172a; padding: 15px;
+  border-radius: 10px; margin: 15px 0;
+  line-height: 1.8;
+}
+button {
+  border: 0; padding: 13px 18px;
+  border-radius: 8px; color: white;
+  font-weight: bold; cursor: pointer;
+  margin: 5px;
+}
+.green { background: #16a34a; }
+.red { background: #dc2626; }
+.blue { background: #2563eb; }
+.grey { background: #475569; }
+button:disabled { opacity: .4; cursor: not-allowed; }
+.hidden { display: none; }
+small { color: #94a3b8; }
+</style>
+</head>
+
+<body>
+<div class="container">
+  <h1>🚦 POLISAS Road Operator</h1>
+  <p>Incoming emergency and road hazard calls</p>
+
+  <div class="status" id="status">
+    Connecting to calling server...
+  </div>
+
+  <p><b>Operator ID:</b></p>
+  <div class="info" id="operatorID">Connecting...</div>
+
+  <button class="blue" id="soundButton">
+    Enable Ringtone
+  </button>
+
+  <hr style="border-color:#475569; margin:25px 0;">
+
+  <div id="incomingPanel" class="hidden">
+    <h2>📞 Incoming Call!</h2>
+    <div class="info">
+      <b>Caller:</b> <span id="callerName">Unknown</span><br>
+      <b>Location:</b> <span id="callerLocation">Not provided</span><br>
+      <b>Report:</b> <span id="callerReport">Not provided</span>
+    </div>
+
+    <button class="green" id="answerButton">ANSWER</button>
+    <button class="red" id="rejectButton">REJECT</button>
+  </div>
+
+  <div id="activePanel" class="hidden">
+    <h2>🟢 Call Connected</h2>
+    <p>You can now speak to the caller.</p>
+
+    <button class="grey" id="muteButton">Mute Microphone</button>
+    <button class="grey" id="speakerButton">Mute Speaker</button>
+    <button class="red" id="hangupButton">END CALL</button>
+  </div>
+
+  <p><small>Keep this page open while waiting for calls.</small></p>
+
+  <audio id="remoteAudio" autoplay></audio>
+</div>
+
+<script>
+const OPERATOR_ID = "polisas-road-operator-im55-2026";
+
+let peer;
+let incomingCall = null;
+let localStream = null;
+let audioContext = null;
+let ringTimer = null;
+let micMuted = false;
+let speakerMuted = false;
+
+const statusBox = document.getElementById("status");
+const incomingPanel = document.getElementById("incomingPanel");
+const activePanel = document.getElementById("activePanel");
+const remoteAudio = document.getElementById("remoteAudio");
+
+function setStatus(message) {
+  statusBox.textContent = message;
+}
+
+function stopRinging() {
+  if (ringTimer) {
+    clearInterval(ringTimer);
+    ringTimer = null;
+  }
+}
+
+function beep() {
+  if (!audioContext) return;
+
+  const oscillator = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+
+  oscillator.frequency.value = 880;
+  gain.gain.value = 0.12;
+
+  oscillator.connect(gain);
+  gain.connect(audioContext.destination);
+
+  oscillator.start();
+  oscillator.stop(audioContext.currentTime + 0.25);
+}
+
+function startRinging() {
+  stopRinging();
+  beep();
+  ringTimer = setInterval(beep, 1200);
+}
+
+document.getElementById("soundButton").onclick = async () => {
+  try {
+    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    await audioContext.resume();
+    beep();
+    document.getElementById("soundButton").textContent = "Ringtone Enabled";
+  } catch (error) {
+    setStatus("Could not enable ringtone: " + error.message);
+  }
+};
+
+function resetCall() {
+  stopRinging();
+
+  if (localStream) {
+    localStream.getTracks().forEach(track => track.stop());
+    localStream = null;
+  }
+
+  incomingCall = null;
+  remoteAudio.srcObject = null;
+  micMuted = false;
+  speakerMuted = false;
+
+  incomingPanel.classList.add("hidden");
+  activePanel.classList.add("hidden");
+
+  document.getElementById("muteButton").textContent = "Mute Microphone";
+  document.getElementById("speakerButton").textContent = "Mute Speaker";
+}
+
+peer = new Peer(OPERATOR_ID);
+
+peer.on("open", id => {
+  document.getElementById("operatorID").textContent = id;
+  setStatus("🟢 ONLINE — Waiting for incoming calls");
+});
+
+peer.on("call", call => {
+  if (incomingCall) {
+    call.close();
+    return;
+  }
+
+  incomingCall = call;
+
+  const details = call.metadata || {};
+
+  document.getElementById("callerName").textContent =
+    details.name || "Unknown caller";
+
+  document.getElementById("callerLocation").textContent =
+    details.location || "Not provided";
+
+  document.getElementById("callerReport").textContent =
+    details.report || "Not provided";
+
+  incomingPanel.classList.remove("hidden");
+  setStatus("🔔 Incoming call from " + (details.name || "caller"));
+
+  startRinging();
+
+  call.on("close", () => {
+    resetCall();
+    setStatus("Call ended. Waiting for another call.");
+  });
+
+  call.on("error", error => {
+    resetCall();
+    setStatus("Call error: " + error.message);
+  });
+});
+
+document.getElementById("answerButton").onclick = async () => {
+  if (!incomingCall) return;
+
+  try {
+    stopRinging();
+    setStatus("Requesting microphone permission...");
+
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: false
+    });
+
+    const call = incomingCall;
+
+    call.on("stream", stream => {
+      remoteAudio.srcObject = stream;
+      remoteAudio.play().catch(() => {});
+    });
+
+    call.answer(localStream);
+
+    incomingPanel.classList.add("hidden");
+    activePanel.classList.remove("hidden");
+
+    setStatus("🟢 Connected — You can speak now");
+
+  } catch (error) {
+    setStatus("Microphone error: " + error.message);
+  }
+};
+
+document.getElementById("rejectButton").onclick = () => {
+  if (incomingCall) incomingCall.close();
+  resetCall();
+  setStatus("Call rejected. Waiting for another call.");
+};
+
+document.getElementById("hangupButton").onclick = () => {
+  if (incomingCall) incomingCall.close();
+  resetCall();
+  setStatus("Call ended. Waiting for another call.");
+};
+
+document.getElementById("muteButton").onclick = () => {
+  if (!localStream) return;
+
+  micMuted = !micMuted;
+  localStream.getAudioTracks().forEach(track => {
+    track.enabled = !micMuted;
+  });
+
+  document.getElementById("muteButton").textContent =
+    micMuted ? "Unmute Microphone" : "Mute Microphone";
+};
+
+document.getElementById("speakerButton").onclick = () => {
+  speakerMuted = !speakerMuted;
+  remoteAudio.muted = speakerMuted;
+
+  document.getElementById("speakerButton").textContent =
+    speakerMuted ? "Unmute Speaker" : "Mute Speaker";
+};
+
+peer.on("error", error => {
+  setStatus("Connection error: " + error.type);
+});
+</script>
+</body>
+</html>
